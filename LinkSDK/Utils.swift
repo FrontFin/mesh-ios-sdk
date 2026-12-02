@@ -67,16 +67,18 @@ func systemBarColor(isDarkTheme: Bool) -> UInt {
 /// dark when Link is dark and light when Link is light. `appTheme` is the app's theme, which
 /// replaces the `th` in the URL.
 ///
-/// Theme, first one set wins:
+/// Theme of a link with a session token, first one set wins:
 /// 1. `th=light` or `th=dark` (the app's choice, or the one the token came with)
-/// 2. the theme in the session token, for a link that has one
-/// 3. `th=system` means the device on any link
-/// 4. `link_style.th` (legacy links only), `system` meaning the device
-/// 5. the device for a link with a session token, otherwise the default (dark, like link-v2)
+/// 2. the theme in the session token
+/// 3. the device (also for `th=system` and any other `th`)
 ///
-/// `themeToWrite` is set for a legacy link whose theme comes from the device. The WebView can read
-/// the device differently from the app, so the caller writes this resolved theme into the URL and
-/// Link follows the same reading as the native colors.
+/// Theme of a legacy link, like link-v2: the explicit value is `th`, or `link_style.th` when `th`
+/// is empty or missing (`link_style` is not read when `th` is set). `dark` is dark, `system` is the
+/// device, any other value is light. With no explicit value the default is dark.
+///
+/// `themeToWrite` is set whenever the theme comes from the device. The WebView can read the device
+/// differently from the app, so the caller writes this resolved theme into the URL and Link follows
+/// the same reading as the native colors.
 func resolveLinkAppearance(query: QueryString, appTheme: LinkTheme?, systemIsDark: Bool) -> LinkAppearance {
     let sessionToken = readSessionToken(query)
     let linkStyle = sessionToken == nil ? decodeJsonParam(query.first("link_style")) : nil
@@ -90,7 +92,7 @@ func resolveLinkAppearance(query: QueryString, appTheme: LinkTheme?, systemIsDar
     }
     return LinkAppearance(
         isDarkTheme: theme == .dark,
-        themeToWrite: choice == .device && sessionToken == nil ? theme : nil)
+        themeToWrite: choice == .device ? theme : nil)
 }
 
 private enum ThemeChoice: Equatable {
@@ -101,16 +103,19 @@ private enum ThemeChoice: Equatable {
 /// `light`, `dark` or the device, in the order described at `resolveLinkAppearance`.
 private func resolveChoice(urlTheme: String?, sessionToken: [String: Any]?, linkStyle: [String: Any]?) -> ThemeChoice {
     if let theme = fixedTheme(urlTheme) { return .fixed(theme) }
-    switch sessionToken?["th"] as? String {
-    case "LINK_THEME_DARK": return .fixed(.dark)
-    case "LINK_THEME_LIGHT": return .fixed(.light)
-    default: break
+    if let sessionToken {
+        switch sessionToken["th"] as? String {
+        case "LINK_THEME_DARK": return .fixed(.dark)
+        case "LINK_THEME_LIGHT": return .fixed(.light)
+        default: return .device
+        }
     }
-    if urlTheme == "system" { return .device }
     let styleTheme = linkStyle?["th"] as? String
-    if let theme = fixedTheme(styleTheme) { return .fixed(theme) }
-    if styleTheme == "system" { return .device }
-    return sessionToken != nil ? .device : .fixed(.dark)
+    switch [urlTheme, styleTheme].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+    case nil, "dark": return .fixed(.dark)
+    case "system": return .device
+    default: return .fixed(.light)
+    }
 }
 
 /// `light` and `dark` as they are, nil for anything else (`system` included).
@@ -160,9 +165,9 @@ struct QueryString {
             return
         }
         base = beforeFragment[..<queryStart]
-        // Empty parts are kept.
-        pairs = beforeFragment[beforeFragment.index(after: queryStart)...]
-            .split(separator: "&", omittingEmptySubsequences: false)
+        let query = beforeFragment[beforeFragment.index(after: queryStart)...]
+        // Empty parts between pairs are kept, a bare trailing "?" has no pairs.
+        pairs = query.isEmpty ? [] : query.split(separator: "&", omittingEmptySubsequences: false)
     }
 
     /// Value of the first `name` param (Link reads the first one), or nil when it's missing.
@@ -185,7 +190,8 @@ struct QueryString {
         let added = params.map { name, value in
             name + "=" + (value.addingPercentEncoding(withAllowedCharacters: Self.unreserved) ?? value)
         }
-        return String(base) + "?" + (kept + added).joined(separator: "&") + fragment
+        let query = (kept + added).joined(separator: "&")
+        return String(base) + (query.isEmpty ? "" : "?" + query) + fragment
     }
 
     private static func decode(_ value: Substring) -> String {

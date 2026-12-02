@@ -61,15 +61,15 @@ final class LinkSDKTests: XCTestCase {
         }
     }
 
-    func testCatalogLinkContainsPlatformParam() throws {
+    func testLinkURLContainsPlatformParam() throws {
         let validAccessToken = "aHR0cHM6Ly93ZWIuZ2V0ZnJvbnQuY29tL2IyYi1pZnJhbWUvYjY5NDZhN2YtZGQyNC00ZjNlLTgwODktMDhkYWZkYzc5MmUzL2Jyb2tlci1jb25uZWN0P2F1dGhfY29kZT02MXE2ZllucmRJUWVFcVUtX1FscjhvRkxIR0hWSnVJVGRNLTUtRHZrSnhMeGxCa2ZqY0RWUWNsbnROLVN4SmdLdGh3SmVmTDdhbGVIb1V4ZjZOWDRwUQ=="
         let onIntegrationConnected: (LinkPayload)->() = { _ in /* required by LinkConfiguration, not under test */ }
         let configuration = LinkConfiguration(linkToken: validAccessToken, onIntegrationConnected: onIntegrationConnected)
-        guard let catalogLink = configuration.catalogLink else {
-            XCTFail("catalogLink should not be nil for a valid token")
+        guard let url = configuration.linkURL(systemIsDark: false)?.url else {
+            XCTFail("linkURL should not be nil for a valid token")
             return
         }
-        XCTAssertTrue(catalogLink.contains("platform=iOS"), "catalogLink should contain platform=iOS param")
+        XCTAssertTrue(url.contains("platform=iOS"), "the URL should contain platform=iOS param")
     }
 
     // MARK: - Payloads
@@ -435,11 +435,12 @@ final class LinkSDKTests: XCTestCase {
         }
     }
 
-    func testLegacyLinkWritesLightOrDarkWhenTheDeviceDecides() throws {
+    func testWritesLightOrDarkWhenTheDeviceDecides() throws {
         let cases: [(String, LinkTheme?)] = [
             (legacyLink(), .system),
             (legacyLink("{\"th\":\"system\"}"), nil),
             (legacyLink(extra: "&th=system"), nil),
+            (sessionLink() + "&x=1", .system),
         ]
         for (link, theme) in cases {
             XCTAssertTrue(build(link, theme: theme, systemIsDark: true).isDarkTheme)
@@ -454,7 +455,7 @@ final class LinkSDKTests: XCTestCase {
         XCTAssertEqual(build("https://link.meshconnect.com/").url, "https://link.meshconnect.com/?platform=iOS")
     }
 
-    func testSessionLinkKeepsSystemAsSystem() throws {
+    func testSessionLinkWithAFixedThemeKeepsSystemAsSystem() throws {
         XCTAssertTrue(build(sessionLink(sessionLight), theme: .system, systemIsDark: true).url.contains("&th=system&"))
         let link = sessionLink(sessionLight)
         XCTAssertEqual(build(link, systemIsDark: true).url, link + "&platform=iOS")
@@ -485,7 +486,7 @@ final class LinkSDKTests: XCTestCase {
     }
 
     func testBlankLanguageAndCurrencyAreNotSent() throws {
-        let link = sessionLink()
+        let link = sessionLink(sessionLight)
         XCTAssertEqual(build(link, language: " ", fiatCurrency: " ").url, link + "&platform=iOS")
     }
 
@@ -567,9 +568,23 @@ final class LinkSDKTests: XCTestCase {
     func testLegacyThenLinkStyleTheme() throws {
         XCTAssertFalse(isDark(legacyLink("{\"th\":\"light\"}"), systemIsDark: true))
         XCTAssertTrue(isDark(legacyLink("{\"th\":\"dark\"}"), systemIsDark: false))
-        XCTAssertFalse(isDark(legacyLink("{\"th\":\"light\"}", extra: "&th=blue"), systemIsDark: true))
         XCTAssertFalse(isDark(legacyLink("{\"th\":\"system\"}"), systemIsDark: false))
         XCTAssertTrue(isDark(legacyLink("{\"th\":\"system\"}"), systemIsDark: true))
+    }
+
+    func testLegacyUnknownThIsLightAndLinkStyleIsNotRead() throws {
+        for style in ["{\"th\":\"dark\"}", "{\"th\":\"system\"}", "{}"] {
+            XCTAssertFalse(isDark(legacyLink(style, extra: "&th=blue"), systemIsDark: true), style)
+        }
+        XCTAssertFalse(isDark(legacyLink(extra: "&th=blue"), systemIsDark: true))
+        XCTAssertNil(themeToWrite(legacyLink("{\"th\":\"system\"}", extra: "&th=blue"), systemIsDark: true))
+    }
+
+    func testLegacyEmptyThFallsBackToLinkStyle() throws {
+        XCTAssertFalse(isDark(legacyLink("{\"th\":\"light\"}", extra: "&th="), systemIsDark: true))
+        XCTAssertTrue(isDark(legacyLink("{\"th\":\"dark\"}", extra: "&th="), systemIsDark: false))
+        XCTAssertTrue(isDark(legacyLink("{\"th\":\"system\"}", extra: "&th="), systemIsDark: true))
+        XCTAssertTrue(isDark(legacyLink(extra: "&th="), systemIsDark: false))
     }
 
     func testLegacyLinkStyleWithPlusReadAsSpaceOrStrippedPadding() throws {
@@ -591,17 +606,18 @@ final class LinkSDKTests: XCTestCase {
 
     // MARK: Theme to write
 
-    func testThemeToWriteIsTheDeviceThemeOnALegacyLinkTheDeviceDecides() throws {
+    func testThemeToWriteIsTheDeviceThemeOnAnyLinkTheDeviceDecides() throws {
         XCTAssertEqual(themeToWrite(legacyLink("{\"th\":\"system\"}"), systemIsDark: true), .dark)
         XCTAssertEqual(themeToWrite(legacyLink(), systemIsDark: true, appTheme: .system), .dark)
         XCTAssertEqual(themeToWrite(legacyLink(extra: "&th=system"), systemIsDark: false), .light)
+        XCTAssertEqual(themeToWrite(sessionLink(), systemIsDark: true), .dark)
+        XCTAssertEqual(themeToWrite(sessionLink(), systemIsDark: false, appTheme: .system), .light)
     }
 
-    func testThemeToWriteIsNilWhenTheDeviceDoesNotDecideOrTheLinkHasASessionToken() throws {
+    func testThemeToWriteIsNilWhenTheDeviceDoesNotDecide() throws {
         XCTAssertNil(themeToWrite(legacyLink(), systemIsDark: true))
         XCTAssertNil(themeToWrite(legacyLink("{\"th\":\"light\"}"), systemIsDark: true))
-        XCTAssertNil(themeToWrite(sessionLink(), systemIsDark: true))
-        XCTAssertNil(themeToWrite(sessionLink(), systemIsDark: true, appTheme: .system))
+        XCTAssertNil(themeToWrite(sessionLink(sessionLight), systemIsDark: true, appTheme: .system))
     }
 
     // MARK: Bar color
@@ -609,6 +625,14 @@ final class LinkSDKTests: XCTestCase {
     func testOneDarkAndOneLightBarColor() throws {
         XCTAssertEqual(systemBarColor(isDarkTheme: true), 0x1C1C1C)
         XCTAssertEqual(systemBarColor(isDarkTheme: false), 0xF9F9F9)
+    }
+
+    func testBareQuestionMarkAddsNoEmptyPair() throws {
+        XCTAssertEqual(build("https://a.com/?").url, "https://a.com/?platform=iOS")
+        XCTAssertEqual(build("https://a.com/?#f").url, "https://a.com/?platform=iOS#f")
+        XCTAssertEqual(build("https://a.com/?a=1&&b=2").url, "https://a.com/?a=1&&b=2&platform=iOS")
+        XCTAssertEqual(QueryString(url: "https://a.com/").replacing([]), "https://a.com/")
+        XCTAssertEqual(QueryString(url: "https://a.com/?").replacing([]), "https://a.com/")
     }
 
     func testSystemLanguageResolvesToDeviceLanguage() throws {
@@ -620,14 +644,6 @@ final class LinkSDKTests: XCTestCase {
         XCTAssertEqual(resolveLanguage("es", preferredLanguages: ["de-DE"]), "es")
         XCTAssertNil(resolveLanguage(nil, preferredLanguages: ["de-DE"]))
         XCTAssertNil(resolveLanguage("", preferredLanguages: ["de-DE"]))
-    }
-
-    func testCatalogLinkUsesBuildLinkURL() throws {
-        let token = Data("https://link.meshpay.com/?th=dark".utf8).base64EncodedString()
-        let configuration = LinkConfiguration(linkToken: token,
-                                              settings: LinkSettings(theme: .light),
-                                              onIntegrationConnected: { _ in })
-        XCTAssertEqual(configuration.catalogLink, "https://link.meshpay.com/?th=light&platform=iOS")
     }
 
 }

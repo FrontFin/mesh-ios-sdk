@@ -306,6 +306,8 @@ class LinkWebViewViewController: UIViewController {
     // a device switch while Link is open.
     private func applyTheme(isDarkTheme: Bool) {
         self.isDarkTheme = isDarkTheme
+        // The alerts and the WebView's prefers-color-scheme follow Link's theme, not the device.
+        overrideUserInterfaceStyle = isDarkTheme ? .dark : .light
         let color = UIColorFromRGB(rgbValue: systemBarColor(isDarkTheme: isDarkTheme))
         view.backgroundColor = color
         statusBarBackgroundView.backgroundColor = color

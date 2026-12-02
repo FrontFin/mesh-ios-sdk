@@ -61,10 +61,6 @@ public class LinkConfiguration {
         tokenLink.map { buildLinkURL(linkUrl: $0, settings: settings, systemIsDark: systemIsDark) }
     }
 
-    var catalogLink: String? {
-        linkURL(systemIsDark: UIScreen.main.traitCollection.userInterfaceStyle == .dark)?.url
-    }
-    
     public var isLinkTokenValid: Bool {
         tokenLink != nil
     }
