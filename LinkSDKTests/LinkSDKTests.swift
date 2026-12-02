@@ -392,10 +392,6 @@ final class LinkSDKTests: XCTestCase {
         resolveLinkAppearance(query: QueryString(url: url), appTheme: appTheme, systemIsDark: systemIsDark).isDarkTheme
     }
 
-    private func background(_ url: String, systemIsDark: Bool = false) -> UInt {
-        resolveLinkAppearance(query: QueryString(url: url), appTheme: nil, systemIsDark: systemIsDark).backgroundColor
-    }
-
     private func themeToWrite(_ url: String, systemIsDark: Bool, appTheme: LinkTheme? = nil) -> LinkTheme? {
         resolveLinkAppearance(query: QueryString(url: url), appTheme: appTheme, systemIsDark: systemIsDark).themeToWrite
     }
@@ -421,11 +417,9 @@ final class LinkSDKTests: XCTestCase {
         let session = build("\(base)&th=dark")
         XCTAssertEqual(session.url, "\(base)&th=dark&platform=iOS")
         XCTAssertTrue(session.isDarkTheme)
-        XCTAssertEqual(session.backgroundColor, 0x1C1C1C)
 
         let legacy = build(legacyLink("{\"th\":\"light\"}"), systemIsDark: true)
         XCTAssertFalse(legacy.isDarkTheme)
-        XCTAssertEqual(legacy.backgroundColor, 0xFBFBFB)
     }
 
     func testSystemIsSentAsSystemAndTheNativeThemeFollowsTheTokenThenTheDevice() throws {
@@ -469,12 +463,6 @@ final class LinkSDKTests: XCTestCase {
     func testSystemReplacesTheThDarkTheBackendAddsOnSilentMigration() throws {
         let base = sessionLink(sessionLight)
         XCTAssertEqual(build("\(base)&th=dark", theme: .system, systemIsDark: true).url, "\(base)&th=system&platform=iOS")
-    }
-
-    func testPageColorFromTheToken() throws {
-        let link = sessionLink(field: "\"bgl\":\"#112233\",\"bgd\":\"#445566\"")
-        XCTAssertEqual(build(link, theme: .dark).backgroundColor, 0x445566)
-        XCTAssertEqual(build(link, theme: .light, systemIsDark: true).backgroundColor, 0x112233)
     }
 
     func testOtherParamsKeptByteForByte() throws {
@@ -560,7 +548,6 @@ final class LinkSDKTests: XCTestCase {
         for envelope in notSession {
             // light device, so only a legacy link gives dark here
             XCTAssertTrue(isDark(sessionLink(envelope), systemIsDark: false), envelope)
-            XCTAssertEqual(background(sessionLink(envelope)), 0x0E0D0D, envelope)
         }
         XCTAssertTrue(isDark("https://link.meshpay.com/?token=not-json", systemIsDark: false))
     }
@@ -617,52 +604,11 @@ final class LinkSDKTests: XCTestCase {
         XCTAssertNil(themeToWrite(sessionLink(), systemIsDark: true, appTheme: .system))
     }
 
-    // MARK: Background color
+    // MARK: Bar color
 
-    func testBackgroundIsBgdOnDarkAndBglOnLightFromTheTokenAndLinkStyle() throws {
-        let session = { (th: String) in self.sessionLink(field: "\"bgl\":\"#112233\",\"bgd\":\"#445566\"", extra: "&th=\(th)") }
-        XCTAssertEqual(background(session("dark")), 0x445566)
-        XCTAssertEqual(background(session("light"), systemIsDark: true), 0x112233)
-
-        let legacy = { (th: String) in self.legacyLink("{\"bgl\":\"#112233\",\"bgd\":\"#445566\"}", extra: "&th=\(th)") }
-        XCTAssertEqual(background(legacy("dark")), 0x445566)
-        XCTAssertEqual(background(legacy("light"), systemIsDark: true), 0x112233)
-    }
-
-    func testShortHexIsExpandedAndAlphaDropped() throws {
-        let color = { (bgd: String) in self.background(self.sessionLink(field: "\"bgd\":\"\(bgd)\"", extra: "&th=dark")) }
-        XCTAssertEqual(color("#abc"), 0xAABBCC)
-        XCTAssertEqual(color("#abcd"), 0xAABBCC)
-        XCTAssertEqual(color("#11223344"), 0x112233)
-        XCTAssertEqual(color("#ABCDEF"), 0xABCDEF)
-    }
-
-    func testMissingOrInvalidColorFallsBackForEachThemeOnItsOwn() throws {
-        for bad in ["\"red\"", "\"rgb(1,2,3)\"", "\"#12\"", "\"#12345\"", "\"#ggg\"", "\"\"", "123", "null"] {
-            XCTAssertEqual(background(sessionLink(field: "\"bgd\":\(bad)", extra: "&th=dark")), 0x1C1C1C, bad)
-        }
-        let onlyLight = sessionLink(field: "\"bgl\":\"#123456\"")
-        XCTAssertEqual(background(onlyLight + "&th=dark"), 0x1C1C1C)
-        XCTAssertEqual(background(onlyLight + "&th=light", systemIsDark: true), 0x123456)
-    }
-
-    func testFallbackPairOfTheLinkVersion() throws {
-        XCTAssertEqual(background(sessionLink(extra: "&th=light")), 0xF9F9F9)
-        XCTAssertEqual(background(legacyLink()), 0x0E0D0D)
-        XCTAssertEqual(background(legacyLink("{\"th\":\"light\"}"), systemIsDark: true), 0xFBFBFB)
-    }
-
-    func testStatusBarIconsFollowTheBackgroundColor() throws {
-        XCTAssertTrue(isDarkColor(0x1C1C1C))
-        XCTAssertTrue(isDarkColor(0x0E0D0D))
-        XCTAssertFalse(isDarkColor(0xF9F9F9))
-        XCTAssertFalse(isDarkColor(0xFFFFFF))
-        // a client's light page color on a dark theme
-        XCTAssertFalse(isDarkColor(0xEEEEEE))
-        XCTAssertTrue(isDarkColor(0x000000))
-        // a mid green: black icons have the better contrast (8.1 against 2.6)
-        XCTAssertFalse(isDarkColor(0x00BB00))
-        XCTAssertTrue(isDarkColor(0x1A2440))
+    func testOneDarkAndOneLightBarColor() throws {
+        XCTAssertEqual(systemBarColor(isDarkTheme: true), 0x1C1C1C)
+        XCTAssertEqual(systemBarColor(isDarkTheme: false), 0xF9F9F9)
     }
 
     func testSystemLanguageResolvesToDeviceLanguage() throws {

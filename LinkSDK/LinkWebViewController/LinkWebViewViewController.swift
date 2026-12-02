@@ -237,7 +237,7 @@ class LinkWebViewViewController: UIViewController {
     private var showNativeNavBarDelayed = false
     /// Host of the first page Link committed, after any redirects.
     private var linkHost: String?
-    private var isDarkBackground = false
+    private var isDarkTheme = false
     
     let jsMessageHandler = "jsMessageHandler"
 
@@ -282,7 +282,7 @@ class LinkWebViewViewController: UIViewController {
         guard let linkURL = configuration.linkURL(systemIsDark: style == .dark),
               let url = URL(string: linkURL.url) else { return }
 
-        applyTheme(backgroundColor: linkURL.backgroundColor)
+        applyTheme(isDarkTheme: linkURL.isDarkTheme)
 
         let request = URLRequest(url: url)
         webView.load(request)
@@ -304,10 +304,9 @@ class LinkWebViewViewController: UIViewController {
     
     // Called once, before Link loads. Like the page, the native colors don't follow
     // a device switch while Link is open.
-    private func applyTheme(backgroundColor: UInt) {
-        // Icons follow the color, not the theme: a client's page color can be light on a dark theme.
-        isDarkBackground = isDarkColor(backgroundColor)
-        let color = UIColorFromRGB(rgbValue: backgroundColor)
+    private func applyTheme(isDarkTheme: Bool) {
+        self.isDarkTheme = isDarkTheme
+        let color = UIColorFromRGB(rgbValue: systemBarColor(isDarkTheme: isDarkTheme))
         view.backgroundColor = color
         statusBarBackgroundView.backgroundColor = color
         // The scroll view fills the area under the home indicator and otherwise
@@ -317,7 +316,7 @@ class LinkWebViewViewController: UIViewController {
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return isDarkBackground ? .lightContent : .darkContent
+        return isDarkTheme ? .lightContent : .darkContent
     }
     
     @objc func closeTapped() {

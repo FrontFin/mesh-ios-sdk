@@ -17,11 +17,10 @@ func UIColorFromRGB(rgbValue: UInt) -> UIColor {
     )
 }
 
-/// The URL Link opens, whether it opens dark, and the color around it.
+/// The URL Link opens and whether it opens dark.
 struct LinkURL {
     let url: String
     let isDarkTheme: Bool
-    let backgroundColor: UInt
 }
 
 /// Builds the Link URL in one pass, the same way as the other mobile SDKs: the params the app set
@@ -29,7 +28,7 @@ struct LinkURL {
 /// the URL stays byte for byte. `th` is written when the app sets a theme (`system` is sent as
 /// `system`, so Link decides), and, on a legacy link, when the device decides: then the resolved
 /// theme is written, so Link and the native colors read the device the same way. Also returns the
-/// theme and color Link opens with, see `resolveLinkAppearance`.
+/// theme Link opens with, see `resolveLinkAppearance`.
 func buildLinkURL(linkUrl: String,
                   settings: LinkSettings?,
                   systemIsDark: Bool,
@@ -48,29 +47,25 @@ func buildLinkURL(linkUrl: String,
         params.append(("fiatCur", currency))
     }
     params.append(("platform", "iOS"))
-    return LinkURL(url: query.replacing(params),
-                   isDarkTheme: appearance.isDarkTheme,
-                   backgroundColor: appearance.backgroundColor)
+    return LinkURL(url: query.replacing(params), isDarkTheme: appearance.isDarkTheme)
 }
 
-/// The theme Link opens in and the color around it.
+/// The theme Link opens in.
 struct LinkAppearance {
     let isDarkTheme: Bool
-    let backgroundColor: UInt
     /// Set when a legacy link leaves the theme to the device, see `resolveLinkAppearance`.
     let themeToWrite: LinkTheme?
 }
 
-// The color around Link when the page has no valid color of its own, per Link version.
-private let sessionColors = (dark: UInt(0x1C1C1C), light: UInt(0xF9F9F9))
-private let legacyColors = (dark: UInt(0x0E0D0D), light: UInt(0xFBFBFB))
+/// The status bar and background color for Link's theme: one dark and one light color for every
+/// Link version.
+func systemBarColor(isDarkTheme: Bool) -> UInt {
+    isDarkTheme ? 0x1C1C1C : 0xF9F9F9
+}
 
-// Same shape Link accepts for a page color: #RGB, #RGBA, #RRGGBB or #RRGGBBAA.
-private let hexColor = try! NSRegularExpression(pattern: "^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
-
-/// The theme Link opens in and the color around it, read from the URL the way the page reads it,
-/// so the status bar and background match with no visible seam. `appTheme` is the app's theme,
-/// which replaces the `th` in the URL.
+/// The theme Link opens in, read from the URL the way the page reads it, so the native colors are
+/// dark when Link is dark and light when Link is light. `appTheme` is the app's theme, which
+/// replaces the `th` in the URL.
 ///
 /// Theme, first one set wins:
 /// 1. `th=light` or `th=dark` (the app's choice, or the one the token came with)
@@ -78,9 +73,6 @@ private let hexColor = try! NSRegularExpression(pattern: "^#(?:[0-9a-fA-F]{3,4}|
 /// 3. `th=system` means the device on any link
 /// 4. `link_style.th` (legacy links only), `system` meaning the device
 /// 5. the device for a link with a session token, otherwise the default (dark, like link-v2)
-///
-/// Color: the page's own `bgd` (dark) or `bgl` (light) from the session token or `link_style`,
-/// otherwise the fallback pair of that Link version (a link with a session token, or a legacy link).
 ///
 /// `themeToWrite` is set for a legacy link whose theme comes from the device. The WebView can read
 /// the device differently from the app, so the caller writes this resolved theme into the URL and
@@ -96,13 +88,8 @@ func resolveLinkAppearance(query: QueryString, appTheme: LinkTheme?, systemIsDar
     case .fixed(let fixed): theme = fixed
     case .device: theme = systemIsDark ? .dark : .light
     }
-    let isDarkTheme = theme == .dark
-
-    let colors = sessionToken != nil ? sessionColors : legacyColors
-    let pageStyle = sessionToken ?? linkStyle
     return LinkAppearance(
-        isDarkTheme: isDarkTheme,
-        backgroundColor: opaqueColor(pageStyle?[isDarkTheme ? "bgd" : "bgl"]) ?? (isDarkTheme ? colors.dark : colors.light),
+        isDarkTheme: theme == .dark,
         themeToWrite: choice == .device && sessionToken == nil ? theme : nil)
 }
 
@@ -150,26 +137,6 @@ private func readSessionToken(_ query: QueryString) -> [String: Any]? {
 private func decodeJsonParam(_ value: String?) -> [String: Any]? {
     guard let value, !value.isEmpty else { return nil }
     return decodeUrlSafeBase64Json(encodedString: value.replacingOccurrences(of: " ", with: "+"))
-}
-
-/// An opaque `0xRRGGBB` from a valid hex color, alpha dropped; nil for anything else.
-private func opaqueColor(_ value: Any?) -> UInt? {
-    guard let value = value as? String,
-          hexColor.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil else { return nil }
-    let digits = value.dropFirst()
-    let full = digits.count <= 4 ? digits.flatMap { [$0, $0] } : Array(digits)
-    return UInt(String(full.prefix(6)), radix: 16)
-}
-
-/// Whether light status bar icons read better than dark ones on `rgb` (`0xRRGGBB`): true when white
-/// has the higher WCAG contrast ratio against the color.
-func isDarkColor(_ rgb: UInt) -> Bool {
-    func linear(_ value: UInt) -> Double {
-        let channel = Double(value) / 255
-        return channel <= 0.03928 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
-    }
-    let luminance = 0.2126 * linear((rgb >> 16) & 0xFF) + 0.7152 * linear((rgb >> 8) & 0xFF) + 0.0722 * linear(rgb & 0xFF)
-    return 1.05 / (luminance + 0.05) > (luminance + 0.05) / 0.05
 }
 
 /// A URL split into base, raw query pairs and fragment, so only the params we set change
