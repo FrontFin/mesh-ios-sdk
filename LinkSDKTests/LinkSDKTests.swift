@@ -580,6 +580,14 @@ final class LinkSDKTests: XCTestCase {
         XCTAssertNil(themeToWrite(legacyLink("{\"th\":\"system\"}", extra: "&th=blue"), systemIsDark: true))
     }
 
+    func testLegacyNonStringLinkStyleThemeReadsLikeJavaScript() throws {
+        XCTAssertFalse(isDark(legacyLink("{\"th\":1}"), systemIsDark: true))
+        XCTAssertFalse(isDark(legacyLink("{\"th\":true}"), systemIsDark: true))
+        XCTAssertTrue(isDark(legacyLink("{\"th\":0}"), systemIsDark: false))
+        XCTAssertTrue(isDark(legacyLink("{\"th\":false}"), systemIsDark: false))
+        XCTAssertTrue(isDark(legacyLink("{\"th\":null}"), systemIsDark: false))
+    }
+
     func testLegacyEmptyThFallsBackToLinkStyle() throws {
         XCTAssertFalse(isDark(legacyLink("{\"th\":\"light\"}", extra: "&th="), systemIsDark: true))
         XCTAssertTrue(isDark(legacyLink("{\"th\":\"dark\"}", extra: "&th="), systemIsDark: false))

@@ -110,11 +110,24 @@ private func resolveChoice(urlTheme: String?, sessionToken: [String: Any]?, link
         default: return .device
         }
     }
-    let styleTheme = linkStyle?["th"] as? String
-    switch [urlTheme, styleTheme].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
-    case nil, "dark": return .fixed(.dark)
+    // Like link-v2's `th || link_style.th`: an empty `th` falls back, and any JS-truthy
+    // link_style value counts, so a non-string like 1 reads as light.
+    let fromURL: Any? = urlTheme.flatMap { $0.isEmpty ? nil : $0 }
+    guard let explicit = fromURL ?? truthy(linkStyle?["th"]) else { return .fixed(.dark) }
+    switch explicit as? String {
+    case "dark": return .fixed(.dark)
     case "system": return .device
     default: return .fixed(.light)
+    }
+}
+
+/// `value` when JavaScript would read it as true, nil otherwise (missing, null, "", 0, false).
+private func truthy(_ value: Any?) -> Any? {
+    switch value {
+    case nil, is NSNull: return nil
+    case let string as String: return string.isEmpty ? nil : string
+    case let number as NSNumber: return number.doubleValue == 0 ? nil : number
+    default: return value
     }
 }
 

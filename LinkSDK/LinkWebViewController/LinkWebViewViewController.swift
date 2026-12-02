@@ -269,17 +269,19 @@ class LinkWebViewViewController: UIViewController {
         navigationController?.navigationBar.compactAppearance = appearance
         navigationItem.hidesBackButton = true
         
+        // Read the device style once, before applyTheme overrides this screen's style with Link's.
+        // Not in a window yet during viewDidLoad, so the style can still be unspecified.
+        var deviceStyle = traitCollection.userInterfaceStyle
+        if deviceStyle == .unspecified {
+            deviceStyle = UIScreen.main.traitCollection.userInterfaceStyle
+        }
+
         setupGeneratedViews()
-        setupWebView()
+        setupWebView(systemIsDark: deviceStyle == .dark)
     }
     
-    func setupWebView() {
-        // Not in a window yet during viewDidLoad, so the style can still be unspecified.
-        var style = webView.traitCollection.userInterfaceStyle
-        if style == .unspecified {
-            style = UIScreen.main.traitCollection.userInterfaceStyle
-        }
-        guard let linkURL = configuration.linkURL(systemIsDark: style == .dark),
+    func setupWebView(systemIsDark: Bool) {
+        guard let linkURL = configuration.linkURL(systemIsDark: systemIsDark),
               let url = URL(string: linkURL.url) else { return }
 
         applyTheme(isDarkTheme: linkURL.isDarkTheme)
@@ -306,7 +308,8 @@ class LinkWebViewViewController: UIViewController {
     // a device switch while Link is open.
     private func applyTheme(isDarkTheme: Bool) {
         self.isDarkTheme = isDarkTheme
-        // The alerts and the WebView's prefers-color-scheme follow Link's theme, not the device.
+        // This screen, its alerts, the TrueAuth screen it presents and the WebView's
+        // prefers-color-scheme follow Link's theme, not the device.
         overrideUserInterfaceStyle = isDarkTheme ? .dark : .light
         let color = UIColorFromRGB(rgbValue: systemBarColor(isDarkTheme: isDarkTheme))
         view.backgroundColor = color
