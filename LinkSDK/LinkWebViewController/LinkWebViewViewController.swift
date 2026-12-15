@@ -517,9 +517,8 @@ extension LinkWebViewViewController: WKNavigationDelegate {
             return
         }
 
-        // An http(s) URL loads in place when it is whitelisted (or whitelisting is
-        // disabled), unless it is in allowedUrls or a Link OAuth redirect, which
-        // always open in Safari. navigationDecision ignores it for other schemes.
+        // Whitelisted http(s) loads in place. allowedUrls and Link OAuth redirects
+        // go to iOS (Safari or a universal-link app) instead.
         let loadsInWebView =
             !allowedUrls.contains(where: { url.absoluteString.starts(with: $0) }) &&
             !isLinkOAuthRedirect(url) &&
