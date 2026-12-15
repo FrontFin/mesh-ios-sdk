@@ -35,9 +35,11 @@ class TrueAuthWebViewController: UIViewController {
         webView.backgroundColor = UIColor(
             cgColor: CGColor(genericGrayGamma2_2Gray: 1, alpha: 1)
         )
+#if DEBUG
         if #available(iOS 16.4, *) {
             webView.isInspectable = true
         }
+#endif
         return webView
     }()
 
