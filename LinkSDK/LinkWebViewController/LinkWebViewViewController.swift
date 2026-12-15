@@ -588,9 +588,11 @@ extension LinkWebViewViewController: WKUIDelegate, WKScriptMessageHandler {
         guard isMainFrame, let linkURL,
               let linkScheme = linkURL.scheme?.lowercased(), let linkHost = linkURL.host?.lowercased(),
               scheme.lowercased() == linkScheme, host.lowercased() == linkHost else { return false }
+        // No port, 0 (WebKit's "default") and the scheme's default port are the same origin.
+        let defaultPort = linkScheme == "https" ? 443 : linkScheme == "http" ? 80 : 0
         func normalized(_ port: Int?) -> Int {
-            let defaultPort = linkScheme == "https" ? 443 : linkScheme == "http" ? 80 : 0
-            return (port == nil || port == 0 || port == defaultPort) ? 0 : port ?? 0
+            guard let port, port != defaultPort else { return 0 }
+            return port
         }
         return normalized(port) == normalized(linkURL.port)
     }
@@ -605,7 +607,12 @@ extension LinkWebViewViewController: WKUIDelegate, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         let origin = message.frameInfo.securityOrigin
         guard Self.isTrustedSender(isMainFrame: message.frameInfo.isMainFrame, protocol: origin.protocol,
-                                   host: origin.host, port: origin.port, linkURL: linkURL) else { return }
+                                   host: origin.host, port: origin.port, linkURL: linkURL) else {
+#if DEBUG
+            print("Ignored a bridge message that did not come from the Link page")
+#endif
+            return
+        }
         guard message.name == jsMessageHandler,
               let messageBody = message.body as? [String: Any],
               let type = messageBody["type"] as? String else {
@@ -629,10 +636,10 @@ extension LinkWebViewViewController: WKUIDelegate, WKScriptMessageHandler {
                   let status = TransferFinishedStatus(rawValue: payload["status"] as? String ?? "") else { return }
             switch status {
             case .transferFinishedSuccess:
-                guard let transferFinishedSuccessPayload = Self.decode(TransferFinishedSuccessPayload.self, from: messageBody["payload"]) else { return }
+                guard let transferFinishedSuccessPayload = Self.decode(TransferFinishedSuccessPayload.self, from: payload) else { return }
                 configuration.onTransferFinished?(.success(transferFinishedSuccessPayload))
             case .transferFinishedError:
-                guard let transferFinishedErrorPayload = Self.decode(TransferFinishedErrorPayload.self, from: messageBody["payload"]) else { return }
+                guard let transferFinishedErrorPayload = Self.decode(TransferFinishedErrorPayload.self, from: payload) else { return }
                 configuration.onTransferFinished?(.error(transferFinishedErrorPayload))
             }
         case .showClose, .close, .done:
