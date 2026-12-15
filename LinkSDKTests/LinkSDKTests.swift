@@ -309,33 +309,63 @@ final class LinkSDKTests: XCTestCase {
     // MARK: - Popups
 
     func testPopupFromMainFrameLoadsInWebView() throws {
-        let links = ["https://web.meshconnect.com/oauth", "https://attacker.example/", "metamask://dapp"]
-        for link in links {
-            XCTAssertEqual(LinkWebViewViewController.popupAction(sourceIsMainFrame: true, url: URL(string: link)), .loadInWebView, link)
-        }
+        XCTAssertEqual(LinkWebViewViewController.popupAction(sourceIsMainFrame: true), .loadInWebView)
     }
 
-    func testPopupFromSubframeNeverLoadsInWebView() throws {
-        let external = [
-            "https://web.meshconnect.com/b2b-iframe",
-            "https://www.google.com/recaptcha",
-            "https://attacker.example/",
-            "metamask://dapp",
-        ]
-        for link in external {
-            XCTAssertEqual(LinkWebViewViewController.popupAction(sourceIsMainFrame: false, url: URL(string: link)), .openExternally, link)
-        }
-
-        let ignored = ["javascript:alert(1)", "data:text/html,hi", "file:///etc/hosts", "about:blank", "blob:https://x/y"]
-        for link in ignored {
-            XCTAssertEqual(LinkWebViewViewController.popupAction(sourceIsMainFrame: false, url: URL(string: link)), .ignore, link)
-        }
-        XCTAssertEqual(LinkWebViewViewController.popupAction(sourceIsMainFrame: false, url: nil), .ignore)
+    func testPopupFromSubframeIsIgnored() throws {
+        XCTAssertEqual(LinkWebViewViewController.popupAction(sourceIsMainFrame: false), .ignore)
     }
 
-    func testPopupFromUnknownSourceIsTreatedAsSubframe() throws {
-        XCTAssertEqual(LinkWebViewViewController.popupAction(sourceIsMainFrame: nil, url: URL(string: "https://www.google.com/")), .openExternally)
-        XCTAssertEqual(LinkWebViewViewController.popupAction(sourceIsMainFrame: nil, url: URL(string: "javascript:alert(1)")), .ignore)
+    func testPopupFromUnknownSourceIsIgnored() throws {
+        XCTAssertEqual(LinkWebViewViewController.popupAction(sourceIsMainFrame: nil), .ignore)
+    }
+
+    // MARK: - Navigation decision
+
+    private func decision(_ link: String, source: Bool?, target: Bool?, safari: Bool = false) -> LinkWebViewViewController.NavigationDecision {
+        return LinkWebViewViewController.navigationDecision(url: URL(string: link)!, sourceIsMainFrame: source, targetIsMainFrame: target, sendsToSafari: safari)
+    }
+
+    func testMainFrameOpensCustomSchemeAndSafariLinks() throws {
+        XCTAssertEqual(decision("metamask://wc?uri=x", source: true, target: true), .openExternally)
+        XCTAssertEqual(decision("itms-apps://apps.apple.com/app/id1", source: true, target: true), .openExternally)
+        XCTAssertEqual(decision("https://attacker.example/", source: true, target: true, safari: true), .openExternally)
+    }
+
+    func testSubframeCannotOpenAnything() throws {
+        XCTAssertEqual(decision("metamask://wc?uri=x", source: false, target: false), .cancel)
+        XCTAssertEqual(decision("https://attacker.example/", source: false, target: false, safari: true), .cancel)
+    }
+
+    func testSchemeCaseDoesNotChangeDecision() throws {
+        XCTAssertEqual(decision("HTTPS://attacker.example/", source: true, target: true, safari: true), .openExternally)
+        XCTAssertEqual(decision("HTTPS://attacker.example/", source: false, target: false, safari: true), .cancel)
+    }
+
+    func testSubframeStillLoadsWhitelistedPages() throws {
+        XCTAssertEqual(decision("https://web.meshconnect.com/captcha", source: false, target: false), .allow)
+    }
+
+    func testSubframeTargetingMainFrameIsUntrusted() throws {
+        XCTAssertEqual(decision("metamask://wc?uri=x", source: false, target: true), .cancel)
+        XCTAssertEqual(decision("https://attacker.example/", source: false, target: true, safari: true), .cancel)
+        XCTAssertEqual(decision("https://web.meshconnect.com/page", source: false, target: true), .allow)
+    }
+
+    func testMissingSourceFollowsTargetFrame() throws {
+        XCTAssertEqual(decision("metamask://wc?uri=x", source: nil, target: true), .openExternally)
+        XCTAssertEqual(decision("https://attacker.example/", source: nil, target: true, safari: true), .openExternally)
+        XCTAssertEqual(decision("metamask://wc?uri=x", source: nil, target: nil), .cancel)
+        XCTAssertEqual(decision("https://attacker.example/", source: nil, target: nil, safari: true), .cancel)
+        XCTAssertEqual(decision("metamask://wc?uri=x", source: nil, target: false), .cancel)
+    }
+
+    func testBlockedSchemesCancelEvenFromMainFrame() throws {
+        let schemes = ["javascript", "data", "file", "about", "blob", "itms-services", "tel", "sms", "facetime", "facetime-audio"]
+        for scheme in schemes {
+            XCTAssertEqual(decision("\(scheme):x", source: true, target: true), .cancel, scheme)
+            XCTAssertEqual(decision("\(scheme.uppercased()):x", source: true, target: true), .cancel, scheme)
+        }
     }
 
     // MARK: - Link OAuth redirect
