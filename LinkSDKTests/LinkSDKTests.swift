@@ -322,41 +322,46 @@ final class LinkSDKTests: XCTestCase {
 
     // MARK: - Navigation decision
 
-    private func decision(_ link: String, source: Bool?, target: Bool?, safari: Bool = false) -> LinkWebViewViewController.NavigationDecision {
-        return LinkWebViewViewController.navigationDecision(url: URL(string: link)!, sourceIsMainFrame: source, targetIsMainFrame: target, sendsToSafari: safari)
+    private func decision(_ link: String, source: Bool?, target: Bool?, loads: Bool = true) -> LinkWebViewViewController.NavigationDecision {
+        return LinkWebViewViewController.navigationDecision(url: URL(string: link)!, sourceIsMainFrame: source, targetIsMainFrame: target, loadsInWebView: loads)
     }
 
     func testMainFrameOpensCustomSchemeAndSafariLinks() throws {
         XCTAssertEqual(decision("metamask://wc?uri=x", source: true, target: true), .openExternally)
         XCTAssertEqual(decision("itms-apps://apps.apple.com/app/id1", source: true, target: true), .openExternally)
-        XCTAssertEqual(decision("https://attacker.example/", source: true, target: true, safari: true), .openExternally)
+        XCTAssertEqual(decision("https://attacker.example/", source: true, target: true, loads: false), .openExternally)
     }
 
     func testSubframeCannotOpenAnything() throws {
         XCTAssertEqual(decision("metamask://wc?uri=x", source: false, target: false), .cancel)
-        XCTAssertEqual(decision("https://attacker.example/", source: false, target: false, safari: true), .cancel)
+        XCTAssertEqual(decision("https://attacker.example/", source: false, target: false, loads: false), .cancel)
     }
 
     func testSchemeCaseDoesNotChangeDecision() throws {
-        XCTAssertEqual(decision("HTTPS://attacker.example/", source: true, target: true, safari: true), .openExternally)
-        XCTAssertEqual(decision("HTTPS://attacker.example/", source: false, target: false, safari: true), .cancel)
+        XCTAssertEqual(decision("HTTPS://attacker.example/", source: true, target: true, loads: false), .openExternally)
+        XCTAssertEqual(decision("HTTPS://attacker.example/", source: false, target: false, loads: false), .cancel)
     }
 
     func testSubframeStillLoadsWhitelistedPages() throws {
         XCTAssertEqual(decision("https://web.meshconnect.com/captcha", source: false, target: false), .allow)
     }
 
-    func testSubframeTargetingMainFrameIsUntrusted() throws {
+    func testMainFrameLoadsWhitelistedPagesInPlace() throws {
+        XCTAssertEqual(decision("https://link.meshconnect.com/", source: true, target: true), .allow)
+        XCTAssertEqual(decision("https://link.meshconnect.com/", source: nil, target: true), .allow)
+    }
+
+    func testSubframeCannotReplaceTopPage() throws {
         XCTAssertEqual(decision("metamask://wc?uri=x", source: false, target: true), .cancel)
-        XCTAssertEqual(decision("https://attacker.example/", source: false, target: true, safari: true), .cancel)
-        XCTAssertEqual(decision("https://web.meshconnect.com/page", source: false, target: true), .allow)
+        XCTAssertEqual(decision("https://attacker.example/", source: false, target: true, loads: false), .cancel)
+        XCTAssertEqual(decision("https://web.meshconnect.com/page", source: false, target: true), .cancel)
     }
 
     func testMissingSourceFollowsTargetFrame() throws {
         XCTAssertEqual(decision("metamask://wc?uri=x", source: nil, target: true), .openExternally)
-        XCTAssertEqual(decision("https://attacker.example/", source: nil, target: true, safari: true), .openExternally)
+        XCTAssertEqual(decision("https://attacker.example/", source: nil, target: true, loads: false), .openExternally)
         XCTAssertEqual(decision("metamask://wc?uri=x", source: nil, target: nil), .cancel)
-        XCTAssertEqual(decision("https://attacker.example/", source: nil, target: nil, safari: true), .cancel)
+        XCTAssertEqual(decision("https://attacker.example/", source: nil, target: nil, loads: false), .cancel)
         XCTAssertEqual(decision("metamask://wc?uri=x", source: nil, target: false), .cancel)
     }
 

@@ -154,22 +154,24 @@ class LinkWebViewViewController: UIViewController {
         case openExternally
     }
 
-    /// What to do with a navigation. Only the main frame may hand a URL to iOS,
-    /// so a subframe cannot launch apps or Safari. The source frame can be `nil`:
-    /// that is the SDK's own load or a server redirect, trusted only when it
-    /// targets the main frame. `sendsToSafari` is true when the URL would open
-    /// outside the webview. It only matters for http(s) URLs.
-    static func navigationDecision(url: URL, sourceIsMainFrame: Bool?, targetIsMainFrame: Bool?, sendsToSafari: Bool) -> NavigationDecision {
+    /// What to do with a navigation. Only the main frame may hand a URL to iOS
+    /// or replace the top page, so a subframe cannot launch apps or Safari, or
+    /// swap Link for a page that can. The source frame can be `nil`: that is the
+    /// SDK's own load or a server redirect, trusted only when it targets the main
+    /// frame. `loadsInWebView` is true when an http(s) URL may load in place.
+    static func navigationDecision(url: URL, sourceIsMainFrame: Bool?, targetIsMainFrame: Bool?, loadsInWebView: Bool) -> NavigationDecision {
         let scheme = (url.scheme ?? "").lowercased()
-        let isWeb = scheme == "http" || scheme == "https"
         if blockedSchemes.contains(scheme) {
             return .cancel
         }
-        let leavesWebView = isWeb ? sendsToSafari : true
-        guard leavesWebView else {
+        let trusted = sourceIsMainFrame ?? (targetIsMainFrame == true)
+        if !trusted && targetIsMainFrame == true {
+            return .cancel
+        }
+        let isWeb = scheme == "http" || scheme == "https"
+        if isWeb && loadsInWebView {
             return .allow
         }
-        let trusted = sourceIsMainFrame ?? (targetIsMainFrame == true)
         return trusted ? .openExternally : .cancel
     }
 
@@ -515,13 +517,13 @@ extension LinkWebViewViewController: WKNavigationDelegate {
             return
         }
 
-        // True when the URL is in allowedUrls, a Link OAuth redirect, or off the
-        // whitelist (unless whitelisting is disabled). It only matters for
-        // http(s) URLs: navigationDecision ignores it for other schemes.
-        let sendsToSafari =
-            allowedUrls.contains(where: { url.absoluteString.starts(with: $0) }) ||
-            isLinkOAuthRedirect(url) ||
-            (!(configuration.disableDomainWhiteList ?? false) && !isWhitelistedOrigin(url))
+        // An http(s) URL loads in place when it is whitelisted (or whitelisting is
+        // disabled), unless it is in allowedUrls or a Link OAuth redirect, which
+        // always open in Safari. navigationDecision ignores it for other schemes.
+        let loadsInWebView =
+            !allowedUrls.contains(where: { url.absoluteString.starts(with: $0) }) &&
+            !isLinkOAuthRedirect(url) &&
+            ((configuration.disableDomainWhiteList ?? false) || isWhitelistedOrigin(url))
         // Read via KVC: WebKit can hand back no source frame despite the
         // non-optional Swift type, so it has to stay optional here.
         let sourceFrame = navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo
@@ -529,7 +531,7 @@ extension LinkWebViewViewController: WKNavigationDelegate {
             url: url,
             sourceIsMainFrame: sourceFrame?.isMainFrame,
             targetIsMainFrame: navigationAction.targetFrame?.isMainFrame,
-            sendsToSafari: sendsToSafari
+            loadsInWebView: loadsInWebView
         )
         switch decision {
         case .allow:
