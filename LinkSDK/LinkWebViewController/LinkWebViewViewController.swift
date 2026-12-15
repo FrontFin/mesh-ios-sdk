@@ -9,7 +9,7 @@ import UIKit
 @preconcurrency import WebKit
 import SafariServices
 
-let meshSDKVersion = "3.4.2"
+let meshSDKVersion = "3.4.3"
 
 let DARK_THEME_COLOR_TOP : UInt = 0x1E1E24
 let LIGHT_THEME_COLOR_TOP : UInt = 0xF3F4F5
@@ -246,6 +246,8 @@ class LinkWebViewViewController: UIViewController {
     private var showNativeNavBarDelayed = false
     /// Host of the first page Link committed, after any redirects.
     private var linkHost: String?
+    /// Link URL from the token. The bridge accepts only its origin.
+    private var linkURL: URL?
     private var isDarkTheme = false
     private var themeColorTop = LIGHT_THEME_COLOR_TOP
     private var themeColorBottom = LIGHT_THEME_COLOR_BOTTOM
@@ -291,6 +293,7 @@ class LinkWebViewViewController: UIViewController {
         updateThemeVars(linkUrl: catalogLink)
         applyThemeColors()
         
+        linkURL = url
         let request = URLRequest(url: url)
         webView.load(request)
         webView.navigationDelegate = self
@@ -304,9 +307,11 @@ class LinkWebViewViewController: UIViewController {
         webView.configuration.userContentController.add(self, name: jsMessageHandler)
         webView.uiDelegate = self
         
+#if DEBUG
         if #available(iOS 16.4, *) {
             webView.isInspectable = true
         }
+#endif
     }
     
     // Resolved once, like the page: Link reads the device theme only when it loads,
@@ -578,7 +583,36 @@ extension LinkWebViewViewController: WKNavigationDelegate {
 
 extension LinkWebViewViewController: WKUIDelegate, WKScriptMessageHandler {
 
+    // Only Link's own top page may use the bridge, not iframes or other pages.
+    static func isTrustedSender(isMainFrame: Bool, protocol scheme: String, host: String, port: Int, linkURL: URL?) -> Bool {
+        guard isMainFrame, let linkURL,
+              let linkScheme = linkURL.scheme?.lowercased(), let linkHost = linkURL.host?.lowercased(),
+              scheme.lowercased() == linkScheme, host.lowercased() == linkHost else { return false }
+        // No port, 0 (WebKit's "default") and the scheme's default port are the same origin.
+        let defaultPort = linkScheme == "https" ? 443 : linkScheme == "http" ? 80 : 0
+        func normalized(_ port: Int?) -> Int {
+            guard let port, port != defaultPort else { return 0 }
+            return port
+        }
+        return normalized(port) == normalized(linkURL.port)
+    }
+
+    // Web values can hold dates or NaN, which make JSONSerialization raise and crash the app.
+    static func decode<T: Decodable>(_ type: T.Type, from payload: Any?) -> T? {
+        guard let payload, JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        let origin = message.frameInfo.securityOrigin
+        guard Self.isTrustedSender(isMainFrame: message.frameInfo.isMainFrame, protocol: origin.protocol,
+                                   host: origin.host, port: origin.port, linkURL: linkURL) else {
+#if DEBUG
+            print("Ignored a bridge message that did not come from the Link page")
+#endif
+            return
+        }
         guard message.name == jsMessageHandler,
               let messageBody = message.body as? [String: Any],
               let type = messageBody["type"] as? String else {
@@ -591,14 +625,10 @@ extension LinkWebViewViewController: WKUIDelegate, WKScriptMessageHandler {
             guard let show = messageBody["payload"] as? Bool else { return }
             showNativeNavbar(show)
         case .brokerageAccountAccessToken:
-            guard let payload = messageBody["payload"] as? [String: Any],
-                  let jsonData = try? JSONSerialization.data(withJSONObject: payload),
-                  let accessTokenPayload = try? JSONDecoder().decode(AccessTokenPayload.self, from: jsonData) else { return }
+            guard let accessTokenPayload = Self.decode(AccessTokenPayload.self, from: messageBody["payload"]) else { return }
             configuration.onIntegrationConnected?(.accessToken(accessTokenPayload))
         case .delayedAuthentication:
-            guard let payload = messageBody["payload"] as? [String: Any],
-                  let jsonData = try? JSONSerialization.data(withJSONObject: payload),
-                  let delayedAuthPayload = try? JSONDecoder().decode(DelayedAuthPayload.self, from: jsonData) else { return }
+            guard let delayedAuthPayload = Self.decode(DelayedAuthPayload.self, from: messageBody["payload"]) else { return }
             configuration.onIntegrationConnected?(.delayedAuth(delayedAuthPayload))
         case .transferFinished:
             configuration.onEvent?(messageBody)
@@ -606,14 +636,10 @@ extension LinkWebViewViewController: WKUIDelegate, WKScriptMessageHandler {
                   let status = TransferFinishedStatus(rawValue: payload["status"] as? String ?? "") else { return }
             switch status {
             case .transferFinishedSuccess:
-                guard let payload = messageBody["payload"] as? [String: Any],
-                      let jsonData = try? JSONSerialization.data(withJSONObject: payload),
-                      let transferFinishedSuccessPayload = try? JSONDecoder().decode(TransferFinishedSuccessPayload.self, from: jsonData) else { return }
+                guard let transferFinishedSuccessPayload = Self.decode(TransferFinishedSuccessPayload.self, from: payload) else { return }
                 configuration.onTransferFinished?(.success(transferFinishedSuccessPayload))
             case .transferFinishedError:
-                guard let payload = messageBody["payload"] as? [String: Any],
-                      let jsonData = try? JSONSerialization.data(withJSONObject: payload),
-                      let transferFinishedErrorPayload = try? JSONDecoder().decode(TransferFinishedErrorPayload.self, from: jsonData) else { return }
+                guard let transferFinishedErrorPayload = Self.decode(TransferFinishedErrorPayload.self, from: payload) else { return }
                 configuration.onTransferFinished?(.error(transferFinishedErrorPayload))
             }
         case .showClose, .close, .done:

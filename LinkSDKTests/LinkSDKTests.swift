@@ -106,6 +106,94 @@ final class LinkSDKTests: XCTestCase {
         XCTAssertNil(payload.brokerBrandInfo.brokerPrimaryColor)
     }
 
+    // MARK: - Bridge sender
+
+    private let linkURL = URL(string: "https://link.meshconnect.com/some/path?token=x")
+
+    private func isTrusted(mainFrame: Bool = true, scheme: String = "https", host: String = "link.meshconnect.com",
+                           port: Int = 0, linkURL: URL?) -> Bool {
+        LinkWebViewViewController.isTrustedSender(isMainFrame: mainFrame, protocol: scheme, host: host, port: port, linkURL: linkURL)
+    }
+
+    func testSenderOnLinkMainFrameIsAccepted() throws {
+        XCTAssertTrue(isTrusted(linkURL: linkURL))
+        XCTAssertTrue(isTrusted(port: 443, linkURL: linkURL))
+        XCTAssertTrue(isTrusted(scheme: "HTTPS", host: "Link.MeshConnect.com", linkURL: linkURL))
+    }
+
+    func testSenderMatchesLinkUrlWithExplicitDefaultPort() throws {
+        XCTAssertTrue(isTrusted(linkURL: URL(string: "https://link.meshconnect.com:443/x")))
+    }
+
+    func testSenderInIframeIsRejected() throws {
+        XCTAssertFalse(isTrusted(mainFrame: false, linkURL: linkURL))
+    }
+
+    func testSenderFromOtherOriginIsRejected() throws {
+        XCTAssertFalse(isTrusted(host: "web.meshconnect.com", linkURL: linkURL))
+        XCTAssertFalse(isTrusted(host: "link.meshpay.com", linkURL: linkURL))
+        XCTAssertFalse(isTrusted(scheme: "http", port: 80, linkURL: linkURL))
+        XCTAssertFalse(isTrusted(port: 8443, linkURL: linkURL))
+        XCTAssertFalse(isTrusted(host: "link.meshconnect.com.evil.com", linkURL: linkURL))
+        XCTAssertFalse(isTrusted(host: "evillink.meshconnect.com", linkURL: linkURL))
+    }
+
+    func testSenderIsRejectedWithoutLinkUrl() throws {
+        XCTAssertFalse(isTrusted(linkURL: nil))
+    }
+
+    func testSenderPortMustMatchNonDefaultLinkPort() throws {
+        let local = URL(string: "https://localhost:3000/")
+        XCTAssertTrue(isTrusted(host: "localhost", port: 3000, linkURL: local))
+        XCTAssertFalse(isTrusted(host: "localhost", port: 0, linkURL: local))
+        XCTAssertFalse(isTrusted(host: "localhost", port: 443, linkURL: local))
+    }
+
+    // MARK: - Bridge payload decoding
+
+    private let accessTokenDict: [String: Any] = [
+        "accountTokens": [["account": ["accountId": "conn-1", "accountName": "MetaMask", "frontAccountId": ""],
+                           "accessToken": "conn-1", "tokenId": "conn-1"]],
+        "brokerBrandInfo": ["brokerLogoUrl": "https://cdn/logo.svg"],
+        "brokerType": "metamask",
+        "brokerName": "MetaMask",
+    ]
+
+    func testDecodeAccessTokenPayload() throws {
+        let payload = LinkWebViewViewController.decode(AccessTokenPayload.self, from: accessTokenDict)
+        XCTAssertEqual(payload?.brokerType, "metamask")
+        XCTAssertEqual(payload?.brokerBrandInfo.brokerLogo, "https://cdn/logo.svg")
+    }
+
+    func testDecodeAccessTokenPayloadWithoutLogo() throws {
+        var dict = accessTokenDict
+        dict["brokerBrandInfo"] = [String: Any]()
+        XCTAssertEqual(LinkWebViewViewController.decode(AccessTokenPayload.self, from: dict)?.brokerBrandInfo.brokerLogo, "")
+    }
+
+    func testDecodeTransferFinishedSuccessPayload() throws {
+        let payload = LinkWebViewViewController.decode(TransferFinishedSuccessPayload.self,
+                                                       from: ["status": "success", "symbol": "ETH", "amount": 1.5])
+        XCTAssertEqual(payload?.symbol, "ETH")
+        XCTAssertEqual(payload?.amount, 1.5)
+    }
+
+    func testDecodeRejectsValuesJsonCannotHold() throws {
+        let bad: [Any] = [
+            ["symbol": "ETH", "amount": Double.nan],
+            ["symbol": "ETH", "amount": Double.infinity],
+            ["symbol": "ETH", "amount": 1, "when": Date()],
+        ]
+        for payload in bad {
+            XCTAssertNil(LinkWebViewViewController.decode(TransferFinishedSuccessPayload.self, from: payload))
+        }
+    }
+
+    func testDecodeRejectsMissingOrNonObjectPayload() throws {
+        XCTAssertNil(LinkWebViewViewController.decode(TransferFinishedSuccessPayload.self, from: nil))
+        XCTAssertNil(LinkWebViewViewController.decode(TransferFinishedSuccessPayload.self, from: "text"))
+    }
+
     // MARK: - Injected scripts
 
     /// Runs `script` in a fresh JS context with `window` and an `alert` that
