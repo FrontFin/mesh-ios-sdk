@@ -9,7 +9,7 @@ import UIKit
 @preconcurrency import WebKit
 import SafariServices
 
-let meshSDKVersion = "3.4.3"
+let meshSDKVersion = "3.4.4"
 
 let DARK_THEME_COLOR_TOP : UInt = 0x1E1E24
 let LIGHT_THEME_COLOR_TOP : UInt = 0xF3F4F5
@@ -121,32 +121,58 @@ public enum TransferFinishedStatus: String {
 }
 
 class LinkWebViewViewController: UIViewController {
-    /// Schemes never handed to the OS from web content. `javascript:`/`data:`
-    /// execute in whatever context receives them, `file:` reaches local
-    /// storage, `about:`/`blob:` are inert but meaningless to launch.
+    /// Schemes never handed to the OS from web content.
+    /// - `javascript`, `data`: run code in whatever context receives them.
+    /// - `file`: reaches local storage.
+    /// - `about`, `blob`: inert, and meaningless to launch.
+    /// - `itms-services`: installs an enterprise app from a web link.
+    /// - `tel`, `sms`, `facetime`, `facetime-audio`: start a call or message,
+    ///   which Link never needs.
+    /// `itms-apps` is not blocked: store routing needs it.
     /// Everything else non-http(s) is treated as a wallet deep link.
     static let blockedSchemes: Set<String> = [
-        "javascript", "data", "file", "about", "blob"
+        "javascript", "data", "file", "about", "blob",
+        "itms-services", "tel", "sms", "facetime", "facetime-audio"
     ]
 
     enum PopupAction: Equatable {
         case loadInWebView
-        case openExternally
         case ignore
     }
 
     /// Where a `window.open()` / `target=_blank` request goes. Only the top-level
     /// page may load it in place: it can already navigate itself, but a subframe
-    /// doing so would replace the Mesh page with its own document. An unknown
-    /// source (`nil`) is treated as a subframe.
-    static func popupAction(sourceIsMainFrame: Bool?, url: URL?) -> PopupAction {
-        if sourceIsMainFrame == true {
-            return .loadInWebView
+    /// doing so would replace the Mesh page with its own document. A subframe
+    /// popup is dropped, and so is an unknown source (`nil`).
+    static func popupAction(sourceIsMainFrame: Bool?) -> PopupAction {
+        return sourceIsMainFrame == true ? .loadInWebView : .ignore
+    }
+
+    enum NavigationDecision: Equatable {
+        case allow
+        case cancel
+        case openExternally
+    }
+
+    /// What to do with a navigation. Only the main frame may hand a URL to iOS
+    /// or replace the top page, so a subframe cannot launch apps or Safari, or
+    /// swap Link for a page that can. The source frame can be `nil`: that is the
+    /// SDK's own load or a server redirect, trusted only when it targets the main
+    /// frame. `loadsInWebView` is true when an http(s) URL may load in place.
+    static func navigationDecision(url: URL, sourceIsMainFrame: Bool?, targetIsMainFrame: Bool?, loadsInWebView: Bool) -> NavigationDecision {
+        let scheme = (url.scheme ?? "").lowercased()
+        if blockedSchemes.contains(scheme) {
+            return .cancel
         }
-        guard let scheme = url?.scheme?.lowercased(), !blockedSchemes.contains(scheme) else {
-            return .ignore
+        let trusted = sourceIsMainFrame ?? (targetIsMainFrame == true)
+        if !trusted && targetIsMainFrame == true {
+            return .cancel
         }
-        return .openExternally
+        let isWeb = scheme == "http" || scheme == "https"
+        if isWeb && loadsInWebView {
+            return .allow
+        }
+        return trusted ? .openExternally : .cancel
     }
 
     /// Script run on `loaded`. Link reads `window.accessTokens` as a JSON
@@ -491,30 +517,32 @@ extension LinkWebViewViewController: WKNavigationDelegate {
             return
         }
 
-        // Check if the URL is in allowedUrls (only for http/https)
-        if ["http", "https"].contains(url.scheme) {
-            // if a url is in allowedUrls open it inSafari
-            if allowedUrls.contains(where: { url.absoluteString.starts(with: $0) }) ||
-                isLinkOAuthRedirect(url) ||
-                // or if domain whitelisting is not disable and url is not included in the list, open it inSafari
-                (!(configuration.disableDomainWhiteList ?? false) &&
-                 !isWhitelistedOrigin(url)) {
-                UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                decisionHandler(.cancel) // Cancel WebView navigation
-                return
-            }
-        }
-
-        // Handle custom schemes (e.g., wallet://)
-        if !["http", "https"].contains(url.scheme) {
-            // Deliberately NOT gated on `canOpenURL`: it answers false for any
-            // scheme the integrator's Info.plist omits, installed or not, and iOS
-            // caps that list at 50 against a 900+ wallet catalog. `open` needs no
-            // declaration and reports the real result.
-            if Self.blockedSchemes.contains((url.scheme ?? "").lowercased()) {
-                decisionHandler(.cancel)
-                return
-            }
+        // Whitelisted http(s) loads in place. allowedUrls and Link OAuth redirects
+        // go to iOS (Safari or a universal-link app) instead.
+        let loadsInWebView =
+            !allowedUrls.contains(where: { url.absoluteString.starts(with: $0) }) &&
+            !isLinkOAuthRedirect(url) &&
+            ((configuration.disableDomainWhiteList ?? false) || isWhitelistedOrigin(url))
+        // Read via KVC: WebKit can hand back no source frame despite the
+        // non-optional Swift type, so it has to stay optional here.
+        let sourceFrame = navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo
+        let decision = Self.navigationDecision(
+            url: url,
+            sourceIsMainFrame: sourceFrame?.isMainFrame,
+            targetIsMainFrame: navigationAction.targetFrame?.isMainFrame,
+            loadsInWebView: loadsInWebView
+        )
+        switch decision {
+        case .allow:
+            decisionHandler(.allow)
+        case .cancel:
+            decisionHandler(.cancel)
+        case .openExternally:
+            // Custom schemes are deliberately NOT gated on `canOpenURL`: it
+            // answers false for any scheme the integrator's Info.plist omits,
+            // installed or not, and iOS caps that list at 50 against a 900+
+            // wallet catalog. `open` needs no declaration and reports the real
+            // result.
             UIApplication.shared.open(url, options: [:]) { opened in
                 if !opened {
 #if DEBUG
@@ -523,11 +551,7 @@ extension LinkWebViewViewController: WKNavigationDelegate {
                 }
             }
             decisionHandler(.cancel) // Cancel WebView navigation
-            return
         }
-
-        // Allow other http/https URLs to load in WebView
-        decisionHandler(.allow)
     }
     
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -680,14 +704,9 @@ extension LinkWebViewViewController: WKUIDelegate, WKScriptMessageHandler {
         // Read via KVC: WebKit can hand back no source frame despite the
         // non-optional Swift type, so it has to stay optional here.
         let sourceFrame = navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo
-        let url = navigationAction.request.url
-        switch Self.popupAction(sourceIsMainFrame: sourceFrame?.isMainFrame, url: url) {
+        switch Self.popupAction(sourceIsMainFrame: sourceFrame?.isMainFrame) {
         case .loadInWebView:
             webView.load(navigationAction.request)
-        case .openExternally:
-            if let url = url {
-                UIApplication.shared.open(url, options: [:], completionHandler: nil)
-            }
         case .ignore:
             break
         }
