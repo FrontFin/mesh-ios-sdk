@@ -15,6 +15,8 @@ class ViewController: UIViewController, UITextFieldDelegate {
     @IBOutlet var statusLabel: UILabel!
 
     var linkToken: String?
+    /// The handler of the Link session on screen, if any.
+    private var activeLinkHandler: LinkHandler?
     
     override func viewDidLoad() {
         linkTokenTextField.delegate = self
@@ -59,6 +61,34 @@ class ViewController: UIViewController, UITextFieldDelegate {
         
     }
     
+    /// Opens Link with a link token from a `mesh-ios://link?token=…` test link,
+    /// closing a Link session already on screen first.
+    func open(linkToken: String) {
+        loadViewIfNeeded()
+        guard validateLinkToken(linkToken) else {
+            statusLabel.text = "The deep link's token is not a valid link token"
+            return
+        }
+        guard presentedViewController != nil else {
+            connectAccountTapped(self)
+            return
+        }
+        activeLinkHandler?.closeLink()
+        presentWhenDismissed()
+    }
+
+    /// Opens Link once the closed session has finished dismissing: UIKit drops a
+    /// presentation made mid-transition. Gives up after about two seconds.
+    private func presentWhenDismissed(attempts: Int = 20) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            if self.presentedViewController == nil {
+                self.connectAccountTapped(self)
+            } else if attempts > 0 {
+                self.presentWhenDismissed(attempts: attempts - 1)
+            }
+        }
+    }
+
     @IBAction func connectAccountTapped(_ sender: Any) {
         guard let linkToken else {
             print("linkToken is not assigned")
@@ -143,6 +173,7 @@ class ViewController: UIViewController, UITextFieldDelegate {
             self.statusLabel.text = error
         case .success(let handler):
             linkHandler = handler
+            activeLinkHandler = handler
             handler.present(in: self)
         @unknown default:
             print("unknown LinkResult value")

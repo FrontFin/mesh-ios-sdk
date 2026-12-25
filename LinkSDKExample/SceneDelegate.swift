@@ -17,6 +17,32 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // If using a storyboard, the `window` property will automatically be initialized and attached to the scene.
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
         guard let _ = (scene as? UIWindowScene) else { return }
+        // Cold start from a test link: open it once the window shows the form.
+        if let url = connectionOptions.urlContexts.first?.url {
+            DispatchQueue.main.async { self.open(url) }
+        }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        if let url = URLContexts.first?.url {
+            open(url)
+        }
+    }
+
+    /// Hands the link token of `mesh-ios://link?token=<link token>` (sent by
+    /// mesh-link-token-cli as the `ios` app) to the form. Other URLs, such as a
+    /// return link from a wallet or exchange, only bring the app back.
+    private func open(_ url: URL) {
+        guard url.scheme == "mesh-ios", url.host == "link",
+              let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "token" })?.value?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty,
+              let viewController = window?.rootViewController as? ViewController
+        else {
+            return
+        }
+        viewController.open(linkToken: token)
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
