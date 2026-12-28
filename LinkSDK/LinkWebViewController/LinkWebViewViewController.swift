@@ -207,6 +207,9 @@ class LinkWebViewViewController: UIViewController {
         // dead-end instead.
         let configuration = WKWebViewConfiguration()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        // KYC live capture: without this a camera <video> preview on iPhone
+        // jumps to the full-screen player instead of showing inside Link.
+        configuration.allowsInlineMediaPlayback = true
         let wkWebView = WKWebView(frame: .zero, configuration: configuration)
         wkWebView.contentMode = .scaleToFill
         wkWebView.translatesAutoresizingMaskIntoConstraints = false
@@ -699,6 +702,32 @@ extension LinkWebViewViewController: WKUIDelegate, WKScriptMessageHandler {
         }
     }
     
+    /// Whether the host app declares `NSCameraUsageDescription`. Without it iOS
+    /// terminates the app the moment the camera is used, so the SDK must not grant it.
+    static var hasCameraUsageDescription: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil
+    }
+
+    /// getUserMedia from Link (KYC live capture): only the camera, only for Link's
+    /// own top page, and only when the app can show the system camera prompt.
+    static func mediaCaptureDecision(type: WKMediaCaptureType, isMainFrame: Bool, protocol scheme: String,
+                                     host: String, port: Int, linkURL: URL?,
+                                     hasCameraUsageDescription: Bool) -> WKPermissionDecision {
+        guard type == .camera, hasCameraUsageDescription,
+              isTrustedSender(isMainFrame: isMainFrame, protocol: scheme, host: host, port: port, linkURL: linkURL)
+        else { return .deny }
+        return .grant
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(Self.mediaCaptureDecision(type: type, isMainFrame: frame.isMainFrame,
+                                                  protocol: origin.protocol, host: origin.host, port: origin.port,
+                                                  linkURL: linkURL,
+                                                  hasCameraUsageDescription: Self.hasCameraUsageDescription))
+    }
+
     @objc(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:)
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // Read via KVC: WebKit can hand back no source frame despite the

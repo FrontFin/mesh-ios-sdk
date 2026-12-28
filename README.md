@@ -105,6 +105,17 @@ case .success(let handler):
 
 In case of success, you can call `LinkHandler.present(in viewController)` function to let `LinkSDK` modally present the Link view controller and dismiss it on exit, or get the reference to a view controller by calling `LinkHandler.create()` if you prefer your app to manage its life cycle.
 
+## Camera access for identity verification
+
+Some Link flows (fiat on/off-ramp identity verification) ask the user to photograph an ID document and take a selfie. Add `NSCameraUsageDescription` to your app's `Info.plist`, for example:
+
+```xml
+<key>NSCameraUsageDescription</key>
+<string>Take photos of your ID and a selfie to verify your identity.</string>
+```
+
+Without it, the SDK denies Link's camera requests and the user can only upload existing photos. Note that iOS terminates an app that opens the camera without this key, which includes the camera option of a web file picker.
+
 ## Returning to your app with deep links
 
 Some integrations complete in the device's external browser, then redirect to a **return URL** that must bring your app back to the foreground so the flow can resume.

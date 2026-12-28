@@ -6,6 +6,7 @@
 //
 
 import XCTest
+import WebKit
 import JavaScriptCore
 @testable import LinkSDK
 
@@ -104,6 +105,33 @@ final class LinkSDKTests: XCTestCase {
         let payload = try accessTokenPayload(brandInfo: "{}")
         XCTAssertEqual(payload.brokerBrandInfo.brokerLogo, "")
         XCTAssertNil(payload.brokerBrandInfo.brokerPrimaryColor)
+    }
+
+    // MARK: - Camera (KYC capture)
+
+    private func cameraDecision(type: WKMediaCaptureType = .camera, mainFrame: Bool = true,
+                                host: String = "link.meshconnect.com",
+                                hasUsage: Bool = true) -> WKPermissionDecision {
+        LinkWebViewViewController.mediaCaptureDecision(type: type, isMainFrame: mainFrame, protocol: "https", host: host,
+                                                       port: 0, linkURL: linkURL, hasCameraUsageDescription: hasUsage)
+    }
+
+    func testCameraIsGrantedToLinkMainFrame() throws {
+        XCTAssertEqual(cameraDecision(), .grant)
+    }
+
+    func testCameraIsDeniedToOtherOriginsAndIframes() throws {
+        XCTAssertEqual(cameraDecision(host: "evil.example"), .deny)
+        XCTAssertEqual(cameraDecision(mainFrame: false), .deny)
+    }
+
+    func testMicrophoneIsDenied() throws {
+        XCTAssertEqual(cameraDecision(type: .microphone), .deny)
+        XCTAssertEqual(cameraDecision(type: .cameraAndMicrophone), .deny)
+    }
+
+    func testCameraIsDeniedWithoutUsageDescription() throws {
+        XCTAssertEqual(cameraDecision(hasUsage: false), .deny)
     }
 
     // MARK: - Bridge sender

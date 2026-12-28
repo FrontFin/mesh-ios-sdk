@@ -61,5 +61,7 @@
 			</array>
 		</dict>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Take photos of your ID and a selfie to verify your identity.</string>
 </dict>
 </plist>
